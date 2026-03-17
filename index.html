@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Federated Learning Code</title>
+
+    <style>
+        body {
+            background: #0f172a;
+            color: white;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+        }
+
+        h1 {
+            text-align: center;
+        }
+
+        .container {
+            position: relative;
+            max-width: 1000px;
+            margin: auto;
+        }
+
+        pre {
+            background: #1e293b;
+            padding: 20px;
+            border-radius: 10px;
+            overflow-x: auto;
+            font-size: 14px;
+        }
+
+        button {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #22c55e;
+            border: none;
+            padding: 8px 12px;
+            color: white;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #16a34a;
+        }
+    </style>
+</head>
+
+<body>
+
+<h1>Federated Learning (MNIST)</h1>
+
+<div class="container">
+    <button onclick="copyCode()">Copy</button>
+
+<pre id="codeBlock">
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torchvision import datasets, transforms
+from torch.utils.data import DataLoader, Subset
+import matplotlib.pyplot as plt
+import copy
+
+NUM_CLIENTS = 2
+ROUNDS = 2
+BATCH_SIZE = 64
+LR = 0.01
+
+device = "cpu"
+
+transform = transforms.ToTensor()
+
+train_data = datasets.MNIST("./data", train=True, download=True, transform=transform)
+test_data = datasets.MNIST("./data", train=False, download=True, transform=transform)
+
+client_data = [
+    Subset(train_data, range(0, 30000)),
+    Subset(train_data, range(30000, 60000))
+]
+
+class SimpleNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc = nn.Linear(28*28, 10)
+
+    def forward(self, x):
+        x = x.view(x.size(0), -1)
+        return self.fc(x)
+
+def train_local(model, data):
+    model.train()
+    loader = DataLoader(data, batch_size=BATCH_SIZE, shuffle=True)
+
+    optimizer = optim.SGD(model.parameters(), lr=LR)
+    loss_fn = nn.CrossEntropyLoss()
+
+    for x, y in loader:
+        optimizer.zero_grad()
+        output = model(x)
+        loss = loss_fn(output, y)
+        loss.backward()
+        optimizer.step()
+
+    return model.state_dict()
+
+def fed_avg(global_model, client_weights):
+    new_state = global_model.state_dict()
+
+    for key in new_state:
+        new_state[key] = sum([w[key] for w in client_weights]) / len(client_weights)
+
+    global_model.load_state_dict(new_state)
+    return global_model
+
+def test(model):
+    model.eval()
+    loader = DataLoader(test_data, batch_size=128)
+
+    correct, total = 0, 0
+
+    with torch.no_grad():
+        for x, y in loader:
+            pred = model(x).argmax(1)
+            correct += (pred == y).sum().item()
+            total += y.size(0)
+
+    return correct / total
+
+global_model = SimpleNN()
+acc_list = []
+
+for r in range(ROUNDS):
+    print(f"Round {r+1}")
+
+    client_weights = []
+
+    for c in range(NUM_CLIENTS):
+        local_model = copy.deepcopy(global_model)
+        w = train_local(local_model, client_data[c])
+        client_weights.append(w)
+
+    global_model = fed_avg(global_model, client_weights)
+
+    acc = test(global_model)
+    acc_list.append(acc)
+
+    print("Global Accuracy:", round(acc, 4))
+
+plt.plot(acc_list, marker='o')
+plt.xlabel("Federated Round")
+plt.ylabel("Test Accuracy")
+plt.title("Simple Federated Learning (MNIST)")
+plt.show()
+</pre>
+
+</div>
+
+<script>
+function copyCode() {
+    const code = document.getElementById("codeBlock").innerText;
+    navigator.clipboard.writeText(code).then(() => {
+        alert("Code copied successfully!");
+    });
+}
+</script>
+
+</body>
+</html>
